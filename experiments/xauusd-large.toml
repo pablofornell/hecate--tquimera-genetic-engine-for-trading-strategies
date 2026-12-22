@@ -1,0 +1,13 @@
+# Section D of docs/EXPERIMENTS.md: the costs of `xauusd.toml` (assumed, not from a real broker) and 1,000,000 tests in each run.
+[costs]
+spread = 0.25               # USD per ounce, full spread
+commission_per_lot = 3.5    # USD for one lot, each side (7 USD for a complete trade)
+commission_bps = 0.0
+lot_size = 100.0            # ounces
+slippage_bps = 0.5          # each fill
+swap_long_per_lot = -30.0   # USD for one lot and one night
+swap_short_per_lot = 8.0
+triple_swap_day = "wednesday"
+
+[evolution]
+max_tested = 1000000

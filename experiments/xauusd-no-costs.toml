@@ -1,0 +1,5 @@
+# The same runs as `xauusd.toml`, with all the costs at 0 (the default). Only to see the effect of the costs:
+# the conclusions come from `xauusd.toml`.
+
+[evolution]
+max_tested = 100000

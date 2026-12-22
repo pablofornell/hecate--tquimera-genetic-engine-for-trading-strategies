@@ -1,0 +1,17 @@
+# Settings of the proof runs (task T11) on XAUUSD. Everything that is not here has its default value.
+# ASSUMED values, chosen on 2026-12-22 at the user's request, before any result was seen.
+# They are plausible for a retail account with commission. They are NOT the values of a real broker.
+# Do not change them after a proof run to get a better result.
+
+[costs]
+spread = 0.25               # USD per ounce, full spread
+commission_per_lot = 3.5    # USD for one lot, each side (7 USD for a complete trade)
+commission_bps = 0.0
+lot_size = 100.0            # ounces
+slippage_bps = 0.5          # each fill
+swap_long_per_lot = -30.0   # USD for one lot and one night
+swap_short_per_lot = 8.0
+triple_swap_day = "wednesday"
+
+[evolution]
+max_tested = 100000
