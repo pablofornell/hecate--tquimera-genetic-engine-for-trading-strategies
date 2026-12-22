@@ -1,0 +1,22 @@
+[package]
+name = "tquimera-cli"
+description = "Command-line tool of TQuimera"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "tquimera"
+path = "src/main.rs"
+
+[dependencies]
+tquimera.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+clap = { version = "4", features = ["derive"] }
+ctrlc = "3"
+
+[dev-dependencies]
+fvbe-engine.workspace = true

@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "barbecue": {
+      "command": ".dccs/bin/dccs",
+      "args": [
+        "bridge"
+      ]
+    }
+  }
+}
