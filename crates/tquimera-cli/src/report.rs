@@ -4,7 +4,7 @@ use std::path::Path;
 
 use chrono::DateTime;
 use tquimera::data::{Dataset, Part};
-use tquimera::databank::{Databank, PeriodResult, Record};
+use tquimera::databank::{Counters, Databank, PeriodResult, Record};
 use tquimera::evolution::ProvidedResult;
 use tquimera::settings::{Costs, Direction};
 use tquimera::types::Method;
@@ -226,17 +226,25 @@ fn wrap(first: &str, text: &str) -> String {
     out + &line + "\n"
 }
 
+/// The counts of the different strategies. After millions of them they are estimates.
+pub fn distinct(c: &Counters) -> String {
+    let about = if c.estimated { "about " } else { "" };
+    format!(
+        "{about}{} different, {about}{} passed the training filter",
+        c.distinct, c.passed
+    )
+}
+
 /// The best strategies, best first.
 pub fn ranking(databank: &Databank, top: Option<usize>) -> String {
     let c = &databank.counters;
     let all = &databank.strategies;
     let mut out = format!(
-        "\nTested {} strategies ({} different, {} passed the training filter), {} backtests.\n\
+        "\nTested {} strategies ({}), {} backtests.\n\
          The more tests, the more a good result can be luck.\nDatabank: {} strategies. Left out: {} like a better one, {} failed \
          validation, {} not examined (databank full).\n",
         c.tested,
-        c.distinct,
-        c.passed,
+        distinct(c),
         c.backtests,
         all.len(),
         databank.skipped_similar,

@@ -361,14 +361,12 @@ fn show_state(dir: &Path, json: bool) -> Result<()> {
     let counters = state.counters();
     print(&format!(
         "Run folder: {}\nData: {}\nState: {status}, generation {} of {generations}. Not finished: \
-         there are no results yet.\nTested {} strategies ({} different, {} passed the \
-         training filter).\nArchive: {}, best training score {}.\n{}{next}",
+         there are no results yet.\nTested {} strategies ({}).\nArchive: {}, best training score {}.\n{}{next}",
         dir.display(),
         info.data.display(),
         state.generation(),
         counters.tested,
-        counters.distinct,
-        counters.passed,
+        report::distinct(&counters),
         state.archive().len(),
         report::number(best, 3),
         report::provided(state.provided()),

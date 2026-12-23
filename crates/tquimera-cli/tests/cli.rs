@@ -817,6 +817,19 @@ fn requests_while_a_run_loads_its_data() {
     assert_eq!(generation_of_checkpoint(&folder), start + 1);
 }
 
+/// The folder of a version without the estimates of the counts can still be shown.
+#[test]
+fn an_older_run_can_be_shown() {
+    let folder = Folder::new("older");
+    folder.start("run", "settings.toml");
+    let mut state: Value = serde_json::from_str(&folder.read("run/checkpoint.json")).unwrap();
+    state.as_object_mut().unwrap().remove("sketches").unwrap();
+    folder.write("run/checkpoint.json", &state.to_string());
+    assert!(folder.ok(&["show", "run"]).contains("Databank: "));
+    fs::remove_file(folder.0.join("run/databank.json")).unwrap();
+    assert!(folder.ok(&["show", "run"]).contains("State: "));
+}
+
 fn generation_of_checkpoint(folder: &Folder) -> u64 {
     let state: Value = serde_json::from_str(&folder.read("run/checkpoint.json")).unwrap();
     state["generation"].as_u64().unwrap()

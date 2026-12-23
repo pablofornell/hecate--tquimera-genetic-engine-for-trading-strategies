@@ -12,6 +12,7 @@ pub mod operators;
 pub mod rng;
 pub mod run;
 pub mod score;
+mod seen;
 pub mod settings;
 pub mod types;
 

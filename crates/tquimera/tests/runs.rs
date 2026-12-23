@@ -642,6 +642,102 @@ fn provided_strategies_wait_in_the_checkpoint() {
     assert!(!bad.exists());
 }
 
+fn generation_on_disk(dir: &Path) -> u64 {
+    let state = fs::read(dir.join("checkpoint.json")).unwrap();
+    let state: serde_json::Value = serde_json::from_slice(&state).unwrap();
+    state["generation"].as_u64().unwrap()
+}
+
+/// A checkpoint is some MB. One after each generation was measured at 1.8 GB in 45 s, more than
+/// 3 TB for each day of a long run: enough to wear out a disk.
+#[test]
+fn a_run_does_not_write_a_checkpoint_after_each_generation() {
+    let folder = Folder::new("writes");
+    let data = folder.path("data.csv");
+    save(&data, &candles());
+    let dir = folder.path("run");
+    let mut run = create(&dir, &data, settings(), Vec::new()).unwrap();
+    let start = std::time::Instant::now();
+    let mut saved = std::collections::BTreeSet::new();
+    let outcome = run.advance(&mut |_| {
+        saved.insert(generation_on_disk(&dir));
+    });
+    assert_eq!(outcome.unwrap(), Outcome::Done);
+    let most = 2 + start.elapsed().as_secs() / 10;
+    assert!(saved.len() as u64 <= most, "{saved:?}, at most {most}");
+    // The end is always saved.
+    assert_eq!(generation_on_disk(&dir), 12);
+}
+
+/// The process dies between two checkpoints: the lost generations are made again, the same.
+#[test]
+fn a_crash_between_two_checkpoints_changes_nothing() {
+    let folder = Folder::new("between");
+    let data = folder.path("data.csv");
+    save(&data, &candles());
+    let expected = complete(&folder.path("normal"), &data, &settings());
+
+    let (dir, copy) = (folder.path("run"), folder.path("copy"));
+    let mut run = create(&dir, &data, settings(), Vec::new()).unwrap();
+    run.advance(&mut |p| {
+        if p.generation == 7 {
+            fs::create_dir(&copy).unwrap();
+            for file in ["settings.toml", "run.json", "checkpoint.json", "ids.bin"] {
+                fs::copy(dir.join(file), copy.join(file)).unwrap();
+            }
+        }
+    })
+    .unwrap();
+    assert!(generation_on_disk(&copy) < 7, "generations are lost");
+    let mut run = Run::open(&copy).unwrap();
+    assert_eq!(run.advance(&mut |_| ()).unwrap(), Outcome::Done);
+    run.finish().unwrap();
+    assert!(expected == results(&copy));
+}
+
+/// The id of each tested strategy stayed in memory for ever: 1.7 GB at 60 million tests, which a
+/// fast search makes in 2 hours. After 10 million the count is an estimate, and nothing grows.
+#[test]
+fn the_ids_of_a_long_run_do_not_grow_for_ever() {
+    const TESTED: u64 = 10_000_000;
+    let folder = Folder::new("ids");
+    let data = folder.path("data.csv");
+    save(&data, &candles());
+    let dir = folder.path("run");
+    let one = |run: &mut Run| {
+        run.interrupt().store(true, Ordering::Relaxed);
+        assert_eq!(run.advance(&mut |_| ()).unwrap(), Outcome::Paused);
+        fs::metadata(dir.join("ids.bin")).unwrap().len()
+    };
+    let mut run = create(&dir, &data, settings(), Vec::new()).unwrap();
+    one(&mut run);
+    drop(run);
+
+    // As if this run had tested 10 million strategies before.
+    let mut rng = Rng::stream(1, &[]);
+    let ids: Vec<u8> = (0..TESTED)
+        .flat_map(|_| rng.next_u64().to_le_bytes())
+        .collect();
+    fs::write(dir.join("ids.bin"), ids).unwrap();
+    let path = dir.join("checkpoint.json");
+    let mut state: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    state["counters"]["tested"] = (TESTED + 1000).into();
+    state["counters"]["distinct"] = TESTED.into();
+    fs::write(&path, state.to_string()).unwrap();
+
+    let mut run = Run::open(&dir).unwrap();
+    let first = one(&mut run);
+    let second = one(&mut run);
+    assert_eq!(first, second, "bytes of ids.bin after each generation");
+    let counters = run.state().counters();
+    drop(run);
+    let mut run = Run::open(&dir).unwrap();
+    assert_eq!(run.state().counters(), counters);
+    assert_eq!(one(&mut run), first);
+    let c = run.state().counters();
+    assert!(TESTED <= c.distinct && c.distinct <= c.tested, "{c:?}");
+}
+
 /// Noise, with one effect: in an uptrend (close above its average of 100 candles), after a fall
 /// of more than 1 % in 5 candles, the next candle has a drift of half its volatility.
 fn planted(count: usize, seed: u64) -> Candles {

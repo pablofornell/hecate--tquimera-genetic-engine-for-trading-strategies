@@ -29,6 +29,10 @@ pub struct Counters {
     pub passed: u64,
     /// `tested` times the number of training periods.
     pub backtests: u64,
+    /// `distinct` and `passed` are estimates: after 10 million different strategies their ids are
+    /// not kept. The standard error is 0.8 %; a `passed` below 100,000 can be 3 % wrong.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub estimated: bool,
 }
 
 /// The result of a run. The same input gives the same JSON bytes.
@@ -789,6 +793,7 @@ mod tests {
             distinct: 20,
             passed: 9,
             backtests: 120,
+            estimated: false,
         };
         let databank = build(&archive, counters, &data, &engine, &settings).unwrap();
 

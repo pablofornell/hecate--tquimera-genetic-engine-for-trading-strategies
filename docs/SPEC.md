@@ -190,6 +190,9 @@ pub fn step(state: &mut State, training: &Training, evaluator: &(dyn Evaluator +
     score of the last of them 0.648 / 0.693 / 0.711 / 0.718, time 1 / 1.3 / 1.7 / 2.4. `random_only` has the same archive with all.
   - The daily series are not in the checkpoint. They are calculated again after a resume, with the same result.
 - Counters: `tested` = strategies sent to the evaluator, `distinct` = different ids, `backtests` = tested x periods.
+- After 10 million different ids the ids are not kept: 60 million took 1.7 GB. From that generation on, `distinct` and `passed` are
+  estimates (HyperLogLog, 16 KB each in the checkpoint, standard error 0.8 %; a `passed` below 100,000 can be 3 % wrong), they never go down, and `estimated` is true.
+  Evolution does not use them. The step comes at the same generation with and without pauses.
 - `random_only`: the elite stays and all the new strategies are random. Same archive and same counters.
 - `max_tested`: 0 is no limit. With a limit, evolution ends when exactly this number of strategies was tested; the last generation
   tests only as many as are left. `generations` still applies.
@@ -207,9 +210,12 @@ pub fn is_running(dir: &Path) -> Result<bool>;   // a process has the run open
 `settings.toml`, `run.json` (seed, data path and hash, split, start, code hash, engine check), `checkpoint.json` (State), `ids.bin`, `lock`, `databank.json`, and the
 request files `pause` and `stop`.
 
-- A checkpoint after each generation: write a temporary file, sync, rename. A crash never leaves half a file.
+- A checkpoint after the first generation of `advance`, then after the first generation that ends 10 seconds or more after the
+  last one, and always before `advance` comes back. A checkpoint is some MB: one after each generation wrote 1.8 GB in 45 s. After a
+  crash the lost generations are made again, with the same result. Write a temporary file, sync, rename: a crash never leaves
+  half a file.
 - `ids.bin` holds the ids seen and only grows. It is written before the checkpoint. The checkpoint has the count, so extra bytes
-  after a crash are ignored.
+  after a crash are ignored. It is not used any more when the counters are estimates (section 7).
 - `lock`: one process for one run folder. A crash releases it. To take it, `create` and `open` try for about 100 ms, because
   `is_running` has it for a moment.
 - `create` uses the `Dataset` that the user saw and does not read the file again: the file can have grown.

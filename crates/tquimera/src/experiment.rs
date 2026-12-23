@@ -36,7 +36,7 @@ const NULL_SEEDS: RangeInclusive<u64> = 1..=99;
 const TOP: usize = 20;
 
 /// The code that can change a result. The report is not here: it only reads results.
-const SOURCES: [&str; 13] = [
+const SOURCES: [&str; 14] = [
     include_str!("blocks.rs"),
     include_str!("data.rs"),
     include_str!("databank.rs"),
@@ -48,6 +48,7 @@ const SOURCES: [&str; 13] = [
     include_str!("operators.rs"),
     include_str!("rng.rs"),
     include_str!("score.rs"),
+    include_str!("seen.rs"),
     include_str!("settings.rs"),
     include_str!("types.rs"),
 ];

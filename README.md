@@ -48,7 +48,7 @@ Your own data must be a CSV file with the columns `time`, `open`, `high`, `low` 
 ./target/release/tquimera stop runs/first     # ends the search now and writes the databank
 ```
 
-Ctrl+C in the terminal of a run does the same as `pause`. A second Ctrl+C quits at once, and you lose only the generation in progress. A stopped run cannot continue.
+Ctrl+C in the terminal of a run does the same as `pause`. A second Ctrl+C quits at once, and you lose at most the work since the last save (about 10 seconds and one generation). A stopped run cannot continue.
 
 **Your own strategies:**
 
@@ -159,7 +159,7 @@ Every run shows a warning while all costs are 0. Real results will be worse.
 
 **A good training score proves little.** The search tests many strategies, and some look good by luck. In a check of 16 series of prices with no trend, about 70 % of the tested strategies passed the training filter. Of the selected strategies, 34 % made a profit in validation. In the proof runs on gold with costs, evolution was better than random generation in training (10 of 10 seeds), but this was not proved in validation (7 of 10), and the results were not better than luck. A search 10 times larger gave the same two answers. See `docs/RESULTS.md`.
 
-The summary line counts the search. In `Tested 524 strategies (524 different, 219 passed the training filter), 524 backtests`, **tested** is the strategies sent to the backtester, **distinct** is the strategies with different rules, **passed** is the distinct strategies that passed the training filter (also those the archive did not keep), and **backtests** is tested times the training periods.
+The summary line counts the search. In `Tested 524 strategies (524 different, 219 passed the training filter), 524 backtests`, **tested** is the strategies sent to the backtester, **distinct** is the strategies with different rules, **passed** is the distinct strategies that passed the training filter (also those the archive did not keep), and **backtests** is tested times the training periods. After 10 million different strategies the program does not keep their ids, so that a long search does not fill the memory. From there **distinct** and **passed** are estimates, and the line says `about`. The standard error is 0.8 %; if fewer than 100,000 passed, that number can be 3 % wrong. The search does not use these two numbers.
 
 Each ranking line shows the training results, then the validation results. This is real output from a test run with made-up data. `DD %` is the largest drawdown in percent (in training, the worst period).
 
@@ -172,7 +172,7 @@ Warnings show weak points. `Fewer than 30 trades in training` or `... in validat
 
 ## Files and more
 
-A run folder holds these files. `settings.toml` holds the settings. `run.json` holds the seed, the data path and hash, the split, and the code and engine checks. `checkpoint.json` holds the state after each generation. `ids.bin` lists the ids seen, and only grows. `lock` is held by the process that works on the run. `databank.json` is the result, written at the end. `pause` and `stop` are requests that the process reads.
+A run folder holds these files. `settings.toml` holds the settings. `run.json` holds the seed, the data path and hash, the split, and the code and engine checks. `checkpoint.json` holds the state of the search. It is saved after the first generation, then about every 10 seconds, and at each pause, stop or end. `ids.bin` lists the ids seen, up to about 10 million (80 MB). `lock` is held by the process that works on the run. `databank.json` is the result, written at the end. `pause` and `stop` are requests that the process reads.
 
 ### Library use
 

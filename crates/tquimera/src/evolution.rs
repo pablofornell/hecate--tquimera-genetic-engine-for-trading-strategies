@@ -13,6 +13,7 @@ use crate::formula::{canonical, conditions, formula, named};
 use crate::operators::{crossover, mutate, random};
 use crate::rng::Rng;
 use crate::score::{total, training_failures};
+use crate::seen::{count, Ids, Sketches};
 use crate::settings::EvolutionSettings;
 use crate::types::{Individual, Method, Origin, Parent};
 use crate::{Error, Result, Settings, Strategy};
@@ -57,13 +58,14 @@ pub struct State {
     /// The daily series of each strategy of the archive. Empty after a resume.
     #[serde(skip)]
     series: Vec<Series>,
-    /// The ids of all the strategies tested. Not in the JSON: a long run has millions of them,
-    /// and the checkpoint is written after each generation.
+    /// The ids of the tested strategies, until there are too many. Not in the JSON: they have
+    /// their own file.
     #[serde(skip)]
-    seen: HashSet<u64>,
-    /// The part of `seen` that is not in the file of the ids yet.
-    #[serde(skip)]
-    unsaved: Vec<u64>,
+    ids: Ids,
+    /// They count the different strategies when the ids are too many. Older folders do not have
+    /// them: such a run cannot continue, but it can be shown.
+    #[serde(default)]
+    sketches: Sketches,
 }
 
 /// What a strategy of the user did in training.
@@ -152,21 +154,28 @@ impl State {
 
     /// The tested ids that [`State::ids_saved`] has not confirmed, in the order of the tests.
     pub(crate) fn unsaved_ids(&self) -> &[u64] {
-        &self.unsaved
+        self.ids.unsaved()
     }
 
     pub(crate) fn ids_saved(&mut self) {
-        self.unsaved.clear();
+        self.ids.saved();
     }
 
-    /// Completes a state from a checkpoint: all the ids tested before it.
+    /// Number of ids that the file must have for this state, with the unsaved ones. `None`: the
+    /// different strategies are only estimated now, and the file has no use.
+    pub(crate) fn ids_in_file(&self) -> Option<u64> {
+        (!self.counters.estimated).then_some(self.counters.distinct)
+    }
+
+    /// Completes a state from a checkpoint: all the ids tested before it, if it needs them.
     pub(crate) fn load_ids(&mut self, ids: impl Iterator<Item = u64>) -> Result<()> {
-        self.seen = ids.collect();
-        if self.seen.len() as u64 != self.counters.distinct {
+        let Some(expected) = self.ids_in_file() else {
+            return Ok(());
+        };
+        let found = self.ids.load(ids);
+        if found != expected {
             return Err(Error::new(format!(
-                "{} different ids for {} tested strategies",
-                self.seen.len(),
-                self.counters.distinct
+                "{found} different ids for {expected} tested strategies"
             )));
         }
         Ok(())
@@ -332,18 +341,19 @@ pub fn step(
             state.admit(candidate, series, settings);
         }
     });
-    let count = tested.len() as u64;
-    state.counters.tested += count;
-    state.counters.backtests += count * training.windows.len() as u64;
-    for individual in &tested {
-        let id = u64::from_str_radix(&individual.id, 16).expect("an id is 16 hex digits");
-        if state.seen.insert(id) {
-            state.unsaved.push(id);
-            // The same id has the same result, so its first test is enough.
-            state.counters.passed += u64::from(passing_ids.contains(&individual.id[..]));
-        }
-    }
-    state.counters.distinct = state.seen.len() as u64;
+    let new = tested.len() as u64;
+    state.counters.tested += new;
+    state.counters.backtests += new * training.windows.len() as u64;
+    let results = tested.iter().map(|i| {
+        let id = u64::from_str_radix(&i.id, 16).expect("an id is 16 hex digits");
+        (id, passing_ids.contains(&i.id[..]))
+    });
+    count(
+        &mut state.counters,
+        &mut state.ids,
+        &mut state.sketches,
+        results,
+    );
 
     let best = islands
         .iter()
@@ -1389,6 +1399,36 @@ mod tests {
         // Without variance nothing is similar.
         assert_eq!(admit("n", 0.5, &None), "b x n");
         assert_eq!(admit("m", 0.5, &None), "b x m n");
+    }
+
+    /// The step from exact to estimated counts comes in the middle, and each state goes to the
+    /// disk and back, or none.
+    #[test]
+    fn estimated_counts_are_the_same_with_and_without_pauses() {
+        let settings = settings();
+        let (training, catalogue) = (training(), catalogue(&settings));
+        let run = |pauses: bool| {
+            let mut state = State::new(&[]);
+            state.ids = Ids::with_limit(100);
+            let fake = Fake::new(0);
+            let (mut file, mut all) = (Vec::new(), Vec::new());
+            for _ in 0..8 {
+                step(&mut state, &training, &fake, &catalogue, &settings).unwrap();
+                let text = serde_json::to_string(&state).unwrap();
+                all.push((state.counters().estimated, text.clone()));
+                if pauses {
+                    file.extend(state.unsaved_ids());
+                    state = serde_json::from_str(&text).unwrap();
+                    state.ids = Ids::with_limit(100);
+                    let ids = state.ids_in_file().unwrap_or(0) as usize;
+                    state.load_ids(file[..ids].iter().copied()).unwrap();
+                }
+            }
+            all
+        };
+        let whole = run(false);
+        assert!(!whole[0].0 && whole[7].0);
+        assert!(whole == run(true));
     }
 
     #[test]

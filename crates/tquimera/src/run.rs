@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread::sleep;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -25,9 +25,14 @@ const RUN: &str = "run.json";
 const CHECKPOINT: &str = "checkpoint.json";
 /// The ids of all the tested strategies, 8 bytes each, little-endian. New ones go to the end, so
 /// a checkpoint stays fast after millions of tests. The file is written before the checkpoint,
-/// and the checkpoint has the number of ids: what comes after them is from a crash.
+/// and the checkpoint has the number of ids: what comes after them is from a crash. After 10
+/// million ids the state only estimates their number, and the file is not used any more.
 const IDS: &str = "ids.bin";
 const ID_BYTES: u64 = 8;
+/// Shortest time between two checkpoints of a search that goes on. A checkpoint is some MB, and a
+/// generation can be faster than 100 ms: one after each would write some TB in a day. A crash
+/// loses this time and one generation of work, and no result: they are made again, the same.
+const CHECKPOINT_EVERY: Duration = Duration::from_secs(10);
 /// A run with this file is finished.
 const DATABANK: &str = "databank.json";
 const PAUSE: &str = "pause";
@@ -77,6 +82,8 @@ pub struct Run {
     catalogue: Catalogue,
     evaluator: Fvbe,
     state: State,
+    /// The generation of the checkpoint on the disk.
+    saved: u32,
     ids: File,
     interrupt: Arc<AtomicBool>,
     _lock: File,
@@ -158,6 +165,7 @@ impl Run {
             dataset,
             catalogue,
             evaluator,
+            saved: state.generation(),
             state,
             interrupt: Arc::default(),
             _lock: lock,
@@ -208,7 +216,7 @@ impl Run {
         let path = dir.join(IDS);
         let mut bytes = Vec::new();
         Read::by_ref(&mut ids)
-            .take(state.counters().distinct * ID_BYTES)
+            .take(state.ids_in_file().unwrap_or(0) * ID_BYTES)
             .read_to_end(&mut bytes)
             .map_err(|e| at(&path, e))?;
         let known = bytes.as_chunks().0.iter();
@@ -222,6 +230,7 @@ impl Run {
             dataset,
             catalogue,
             evaluator,
+            saved: state.generation(),
             state,
             ids,
             interrupt: Arc::default(),
@@ -251,12 +260,27 @@ impl Run {
         self.dir.join(DATABANK).exists()
     }
 
-    /// Makes generations until the end, a pause or a stop, with a checkpoint after each one.
-    /// `callback` gets the progress when the generation is safe on the disk.
+    /// Makes generations until the end, a pause or a stop. `callback` gets the progress of each
+    /// one. There is a checkpoint after the first one, then about every 10 seconds, and always
+    /// before this function comes back, also with an error.
     pub fn advance(&mut self, callback: &mut dyn FnMut(&Progress)) -> Result<Outcome> {
         if self.is_finished() {
             return Err(at(&self.dir, "the run is finished, it cannot continue"));
         }
+        let result = self.generations(callback);
+        // After an error of `step` the state is the one of the last complete generation.
+        let saved = if self.saved == self.state.generation() {
+            Ok(())
+        } else {
+            self.checkpoint()
+        };
+        let outcome = result?;
+        saved?;
+        Ok(outcome)
+    }
+
+    fn generations(&mut self, callback: &mut dyn FnMut(&Progress)) -> Result<Outcome> {
+        let mut last_checkpoint: Option<Instant> = None;
         let mut first = true;
         loop {
             if self.state.is_over(&self.settings.evolution) {
@@ -280,18 +304,26 @@ impl Run {
                 &self.catalogue,
                 &self.settings,
             )?;
-            self.checkpoint()?;
+            // The first one at once: a disk that cannot be written must not cost 10 seconds.
+            if last_checkpoint.is_none_or(|t| t.elapsed() >= CHECKPOINT_EVERY) {
+                self.checkpoint()?;
+                last_checkpoint = Some(Instant::now());
+            }
             callback(&progress);
         }
     }
 
     fn checkpoint(&mut self) -> Result<()> {
-        let new = self.state.unsaved_ids();
-        let saved = self.state.counters().distinct - new.len() as u64;
-        let bytes: Vec<u8> = new.iter().flat_map(|id| id.to_le_bytes()).collect();
-        append(&mut self.ids, saved * ID_BYTES, &bytes).map_err(|e| at(&self.dir.join(IDS), e))?;
+        if let Some(all) = self.state.ids_in_file() {
+            let new = self.state.unsaved_ids();
+            let saved = all - new.len() as u64;
+            let bytes: Vec<u8> = new.iter().flat_map(|id| id.to_le_bytes()).collect();
+            append(&mut self.ids, saved * ID_BYTES, &bytes)
+                .map_err(|e| at(&self.dir.join(IDS), e))?;
+        }
         write(&self.dir.join(CHECKPOINT), &json(&self.state)?)?;
         self.state.ids_saved();
+        self.saved = self.state.generation();
         Ok(())
     }
 
@@ -453,10 +485,10 @@ fn open_ids(dir: &Path) -> Result<File> {
         .map_err(|e| at(&path, e))
 }
 
-/// Cuts the file at `length`, then adds the bytes.
-fn append(file: &mut File, length: u64, bytes: &[u8]) -> std::io::Result<()> {
-    file.set_len(length)?;
-    file.seek(SeekFrom::Start(length))?;
+/// Writes the bytes at `position`. What comes after them stays: the checkpoint on the disk can
+/// need it, and if not, nobody reads it.
+fn append(file: &mut File, position: u64, bytes: &[u8]) -> std::io::Result<()> {
+    file.seek(SeekFrom::Start(position))?;
     file.write_all(bytes)?;
     file.sync_data()
 }
@@ -465,7 +497,6 @@ fn append(file: &mut File, length: u64, bytes: &[u8]) -> std::io::Result<()> {
 mod tests {
     use std::ops::Range;
     use std::sync::Mutex;
-    use std::time::Instant;
 
     use super::*;
     use crate::evaluator::Evaluator;
@@ -522,6 +553,22 @@ mod tests {
         assert_eq!(run.state.generation(), 1);
         drop(run);
         fs::remove_dir_all(&folder).unwrap();
+    }
+
+    /// If the sync of the folder fails after the rename, the checkpoint on the disk is the new one,
+    /// but the next try writes the same ids again: until then the file must keep them.
+    #[test]
+    fn the_file_of_the_ids_never_gets_shorter() {
+        let path = std::env::temp_dir().join(format!("tquimera-ids-{}", std::process::id()));
+        fs::write(&path, [1; 24]).unwrap();
+        let mut file = OpenOptions::new().write(true).open(&path).unwrap();
+        append(&mut file, 8, &[2; 8]).unwrap();
+        let mut expected = [1; 24];
+        expected[8..16].fill(2);
+        assert_eq!(fs::read(&path).unwrap(), expected);
+        append(&mut file, 16, &[3; 16]).unwrap();
+        assert_eq!(fs::read(&path).unwrap().len(), 32);
+        fs::remove_file(&path).unwrap();
     }
 
     /// `cargo test --release -p tquimera --lib -- --ignored --nocapture time_of`
